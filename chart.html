@@ -84,7 +84,7 @@ canvas.day{margin-top:4px}
     window.addEventListener('popstate',()=>{try{tg.close();}catch(e){}});
   }catch(e){}
 })();
-const q=new URLSearchParams(location.search);
+const q=new URLSearchParams(location.hash.length>1&&location.hash.includes('=')?location.hash.slice(1):location.search);
 let market=q.get('market')||'KR';
 const sample=q.get('sample')==='1';
 if(sample)document.getElementById('sample').style.display='block';
