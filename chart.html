@@ -62,7 +62,7 @@ canvas.day{margin-top:4px}
 .empty{background:#fff;border-radius:26px;padding:34px 24px;text-align:center;color:#4b5563;font-size:18px;line-height:1.7}
 </style></head><body><div class="wrap">
 <h1>실시간 단타 종목 그래프</h1>
-<div class="sub">3종목 변동성 한눈에 · 2초 갱신 · 종목 누르면 상세 · V216</div>
+<div class="sub">3종목 변동성 한눈에 · 2초 갱신 · 종목 누르면 상세 · V227</div>
 <div id="sample" class="sample" style="display:none">샘플 화면입니다 · 실제 시세가 아닙니다</div>
 <div class="tabs"><button id="tabKR" class="on">국장</button><button id="tabUS">미장</button></div>
 <div id="cards"></div>
@@ -243,15 +243,33 @@ function sampleItems(){
   });
 }
 
+const codesParam=(q.get('codes')||q.get('code')||'').split(',').map(s=>s.trim()).filter(Boolean);
 const seedPts=(q.get('pts')||'').split(';').map(x=>x.split(':')).filter(x=>x.length===2&&num(x[1]));
-if(seedPts.length&&codes.length===1){
-  const arr=ticksByCode[codes[0]]=ticksByCode[codes[0]]||[];
+if(seedPts.length&&codesParam.length===1){
+  const arr=ticksByCode[codesParam[0]]=ticksByCode[codesParam[0]]||[];
   seedPts.forEach(x=>{const t=new Date(Number(x[0])*1000).toISOString();if(!arr.length||arr[arr.length-1][0]!==t)arr.push([t,num(x[1])]);});
-  dayTicksByCode[codes[0]]=arr.slice();
+  dayTicksByCode[codesParam[0]]=arr.slice();
+}
+// V227: 네이버 폴링/프록시가 실패해도 해시 초기 포인트·타점으로 카드를 먼저 보여준다.
+function seedItems(){
+  if(market!=='KR'||!codesParam.length)return [];
+  return codesParam.map(code=>{
+    const pts=(ticksByCode[code]||[]).slice();
+    const price=pts.length?pts[pts.length-1][1]:(num(q.get('buy'))||num(q.get('sell'))||num(q.get('stop')));
+    if(!price)return null;
+    const vals=pts.map(x=>x[1]);
+    return{market:'KR',name:q.get('name')||code,code,sector:q.get('sector')||'',price,
+      pts,day:pts.slice(),dayPct:null,
+      dayHigh:vals.length?Math.max(...vals):null,dayLow:vals.length?Math.min(...vals):null,
+      last_tick_at:pts.length?pts[pts.length-1][0]:null,fetched_at:new Date().toISOString(),
+      one_min_range_pct:null,one_min_change_pct:null,one_min_ready:false,
+      levels:{buy:num(q.get('buy')),sell:num(q.get('sell')),stop:num(q.get('stop')),buyLabel:''}};
+  }).filter(Boolean);
 }
 async function load(){
   if(sample){render(sampleItems());return;}
-  const codes=(q.get('codes')||q.get('code')||'').split(',').map(s=>s.trim()).filter(Boolean);
+  const codes=codesParam;
+  const seed=seedItems();if(seed.length&&!lastItems.length)render(seed.map(appendLive));
   // V224: URL 버튼으로 코드가 넘어오면 페이로드 파일 없이 네이버 폴링으로 바로 그린다.
   if(!(market==='KR'&&codes.length)){
     try{
@@ -288,6 +306,8 @@ async function load(){
       if(items.length){render(items.map(appendLive));return;}
     }catch(e){}
   }
+  const fb=seedItems();
+  if(fb.length){render(fb.map(appendLive));return;}
   document.getElementById('cards').innerHTML='<div class="empty">아직 데이터가 없어요.<br>봇 카드가 발송되면 그래프가 채워집니다.</div>';
 }
 function drawGraph(cv,s,color,height){
