@@ -62,7 +62,7 @@ canvas.day{margin-top:4px}
 .empty{background:#fff;border-radius:26px;padding:34px 24px;text-align:center;color:#4b5563;font-size:18px;line-height:1.7}
 </style></head><body><div class="wrap">
 <h1>실시간 단타 종목 그래프</h1>
-<div class="sub">3종목 변동성 한눈에 · 2초 갱신 · 종목 누르면 상세 · V228</div>
+<div class="sub">3종목 변동성 한눈에 · 2초 갱신 · 종목 누르면 상세 · V229</div>
 <div id="sample" class="sample" style="display:none">샘플 화면입니다 · 실제 시세가 아닙니다</div>
 <div class="tabs"><button id="tabKR" class="on">국장</button><button id="tabUS">미장</button></div>
 <div id="cards"></div>
@@ -122,20 +122,15 @@ function appendLive(item){
   base.concat(arr).sort((a,b)=>new Date(a[0])-new Date(b[0])).forEach(p=>{const k=p[0]+'|'+p[1];if(!seen.has(k)){seen.add(k);item.pts.push(p);}});
   if(item.pts.length<2)item.pts=arr.slice();
   if(!item.day||item.day.length<2)item.day=dayArr.slice();
-  const lastMin=item.pts.filter(p=>now-new Date(p[0]).getTime()<=60000);
-  const before=item.pts.filter(p=>now-new Date(p[0]).getTime()>60000).pop();
-  const win=before&&lastMin.length?[before].concat(lastMin):lastMin;
+  // 실제 최근 1분 구간 점만 사용한다. 1분보다 오래된 점과 비교하지 않는다.
+  const latest=item.pts.length?new Date(item.pts[item.pts.length-1][0]).getTime():0;
+  const win=(latest&&now-latest<=60000)?item.pts.filter(p=>latest-new Date(p[0]).getTime()<=60000):[];
   if(win.length>=2){
     const vals=win.map(p=>p[1]);
     item.one_min_range_pct=Math.round((Math.max(...vals)/Math.min(...vals)-1)*10000)/100;
     item.one_min_change_pct=Math.round((vals[vals.length-1]/vals[0]-1)*10000)/100;
     item.one_min_ready=true;
-  }else if(item.pts.length>=2){
-    const vals=item.pts.slice(-2).map(p=>p[1]);
-    item.one_min_range_pct=Math.round((Math.max(...vals)/Math.min(...vals)-1)*10000)/100;
-    item.one_min_change_pct=Math.round((vals[1]/vals[0]-1)*10000)/100;
-    item.one_min_ready=true;
-  }else{item.one_min_ready=false;}
+  }else{item.one_min_range_pct=null;item.one_min_change_pct=null;item.one_min_ready=false;}
   return item;
 }
 
@@ -259,13 +254,12 @@ if(seedPts.length&&codesParam.length===1){
   seedPts.forEach(x=>{const t=new Date(Number(x[0])*1000).toISOString();if(!arr.length||arr[arr.length-1][0]!==t)arr.push([t,num(x[1])]);});
   dayTicksByCode[codesParam[0]]=arr.slice();
 }
-// V228: 네이버 폴링/프록시가 실패해도 해시 초기 포인트·타점으로 카드를 먼저 보여준다.
+// V229: 네이버 폴링/프록시가 실패해도 해시 초기 포인트·타점으로 카드를 먼저 보여준다.
 function seedItems(){
   if(market!=='KR'||!codesParam.length)return [];
   return codesParam.map(code=>{
     const pts=(ticksByCode[code]||[]).slice();
-    const price=pts.length?pts[pts.length-1][1]:(num(q.get('buy'))||num(q.get('sell'))||num(q.get('stop')));
-    if(!price)return null;
+    const price=pts.length?pts[pts.length-1][1]:null; // 타점을 현재가로 쓰지 않는다
     const vals=pts.map(x=>x[1]);
     return{market:'KR',name:q.get('name')||code,code,sector:q.get('sector')||'',price,
       pts,day:pts.slice(),dayPct:null,
@@ -273,7 +267,7 @@ function seedItems(){
       last_tick_at:pts.length?pts[pts.length-1][0]:null,fetched_at:new Date().toISOString(),
       one_min_range_pct:null,one_min_change_pct:null,one_min_ready:false,
       levels:{buy:num(q.get('buy')),sell:num(q.get('sell')),stop:num(q.get('stop')),buyLabel:''}};
-  }).filter(Boolean);
+  });
 }
 async function load(){
   if(sample){render(sampleItems());return;}
@@ -418,12 +412,12 @@ function cardHTML(s,i,compact){
   const color=COLORS[i%COLORS.length];
   const pts=s.pts,vals=pts.map(p=>p[1]);
   const prev=pts.length>1?pts[pts.length-2][1]:s.price;
-  const delta=s.price-prev;
+  const delta=s.price==null?0:s.price-prev;
   const dir=delta>0?'up':delta<0?'down':'flat';
   const pct=s.dayPct;
   const pctDir=(pct??0)>=0?'up':'down';
   const L=s.levels;
-  const buyDist=L.buy?((L.buy/s.price-1)*100):null;
+  const buyDist=(L.buy&&s.price)?((L.buy/s.price-1)*100):null;
   const buyLabel=L.buyLabel||(buyDist!=null&&buyDist<-2?'눌림매수':'매수');
   const crossed=L.buy&&s.price>=L.buy;
   const dayVals=s.day.map(p=>p[1]);
@@ -439,7 +433,7 @@ function cardHTML(s,i,compact){
         ${s.basis_label?`<div class="code">${s.basis_label}</div>`:''}
       </div>
       <div>
-        <div class="pricerow"><span class="chip ${dir}">${delta>0?'▲':delta<0?'▼':'―'} ${fmtNum(Math.abs(delta),s.market)}${s.market==='US'?'':'원'}</span><span class="price ${pctDir}">${fmt(s.price,s.market)}</span></div>
+        <div class="pricerow"><span class="chip ${dir}">${delta>0?'▲':delta<0?'▼':'―'} ${fmtNum(Math.abs(delta),s.market)}${s.market==='US'?'':'원'}</span><span class="price ${pctDir}">${s.price==null?'시세 없음':fmt(s.price,s.market)}</span></div>
         ${pct==null?'':`<div class="pct ${pctDir}"><span>${signPct(pct)}</span></div>`}
       </div>
     </div>
@@ -448,7 +442,7 @@ function cardHTML(s,i,compact){
       <div class="box"><div class="lb">1분 전 대비</div><div class="vl ${(s.one_min_change_pct??0)>=0?'up':'down'}">${s.one_min_ready===false?'수집 중':signPct(s.one_min_change_pct)}</div></div>
       <div class="box"><div class="lb">${s.last_tick_at?'마지막 틱':'조회 시각'}</div><div class="vl">${(s.last_tick_at||s.fetched_at)?hhmmss(s.last_tick_at||s.fetched_at):'—'}</div></div>
     </div>
-    ${L.buy?(buyLabel==='눌림매수'
+    ${(L.buy&&buyDist!=null)?(buyLabel==='눌림매수'
       ?`<div class="hl">눌림선까지 ${buyDist.toFixed(2)}% &nbsp; 10분 고 ${fmtNum(vals.length?Math.max(...vals):null,s.market)} · 저 ${fmtNum(vals.length?Math.min(...vals):null,s.market)}<br>당일 고 ${fmtNum(dHi,s.market)} · 저 ${fmtNum(dLo,s.market)}</div>`
       :`<div class="status"><span class="pill ${crossed?'':'below'}">${crossed?'매수선 돌파':'매수선 아래'}</span><span class="dist">매수선(사도 되는 가격선)까지 ${buyDist.toFixed(2)}%</span></div>
     <div class="hl">10분 고 ${fmtNum(vals.length?Math.max(...vals):null,s.market)} · 저 ${fmtNum(vals.length?Math.min(...vals):null,s.market)}<br>
