@@ -131,13 +131,27 @@ function appendLive(item){
   }else{item.one_min_ready=false;}
   return item;
 }
+
+async function fetchJsonTimeout(url,ms){
+  const ctl=new AbortController();const t=setTimeout(()=>ctl.abort(),ms||4000);
+  try{const r=await fetch(url,{cache:'no-store',signal:ctl.signal});if(!r.ok)throw new Error(r.status);return await r.json();}
+  finally{clearTimeout(t);}
+}
+// V224: 네이버 폴링은 타 도메인 CORS를 막으므로 직접 → 공개 프록시 순으로 시도한다.
+async function fetchNaver(codes){
+  const target='https://polling.finance.naver.com/api/realtime/domestic/stock/'+codes.join(',');
+  const urls=[target+'?t='+Date.now(),
+    'https://api.allorigins.win/raw?url='+encodeURIComponent(target),
+    'https://api.codetabs.com/v1/proxy?quest='+encodeURIComponent(target)];
+  for(const u of urls){try{const j=await fetchJsonTimeout(u,4500);if(j&&j.datas)return j;}catch(e){}}
+  return null;
+}
 async function naverOverlay(items){
   if(market!=='KR')return items;
   const codes=items.map(i=>i.code).filter(c=>/^[0-9A-Z]{6}$/.test(c||''));
   if(!codes.length)return items;
   try{
-    const r=await fetch('https://polling.finance.naver.com/api/realtime/domestic/stock/'+codes.join(',')+'?t='+Date.now(),{cache:'no-store'});
-    const j=await r.json();
+    const j=await fetchNaver(codes);if(!j)return items;
     const byCode={};(j.datas||[]).forEach(d=>byCode[d.itemCode]=d);
     items.forEach(it=>{
       const d=byCode[it.code];if(!d)return;
@@ -228,6 +242,13 @@ function sampleItems(){
       levels:{buy:d.buy,sell:d.sell,stop:d.stop,buyLabel:d.name==='엔키화이트햇'?'눌림매수':'매수'}};
   });
 }
+
+const seedPts=(q.get('pts')||'').split(';').map(x=>x.split(':')).filter(x=>x.length===2&&num(x[1]));
+if(seedPts.length&&codes.length===1){
+  const arr=ticksByCode[codes[0]]=ticksByCode[codes[0]]||[];
+  seedPts.forEach(x=>{const t=new Date(Number(x[0])*1000).toISOString();if(!arr.length||arr[arr.length-1][0]!==t)arr.push([t,num(x[1])]);});
+  dayTicksByCode[codes[0]]=arr.slice();
+}
 async function load(){
   if(sample){render(sampleItems());return;}
   const codes=(q.get('codes')||q.get('code')||'').split(',').map(s=>s.trim()).filter(Boolean);
@@ -240,8 +261,7 @@ async function load(){
   }
   if(market==='KR'&&codes.length){
     try{
-      const r=await fetch('https://polling.finance.naver.com/api/realtime/domestic/stock/'+codes.join(','));
-      const j=await r.json();
+      const j=await fetchNaver(codes);if(!j)throw new Error('naver');
       const items=(j.datas||[]).map(d=>{
         const price=num(d.closePrice);if(!price)return null;
         // localTradedAt이 실제 체결 시각. 없으면 조회 시각과 구분해 표시한다.
