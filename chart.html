@@ -6,7 +6,7 @@
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#edf0f5;color:#14181f;font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif}
-.wrap{max-width:430px;margin:0 auto;padding:10px 10px 24px}
+.wrap{max-width:430px;margin:0 auto;padding:8px 8px 8px}
 h1{font-size:19px;font-weight:800;text-align:center;margin:6px 0 4px}
 .sub{text-align:center;color:#6b7280;font-size:14px;margin-bottom:12px}
 .mainrow{cursor:pointer}
@@ -25,7 +25,7 @@ h1{font-size:19px;font-weight:800;text-align:center;margin:6px 0 4px}
 .tabs button{flex:1;padding:12px;font-size:17px;font-weight:700;border:0;border-radius:14px;background:#fff;color:#5b6472;box-shadow:0 1px 4px rgba(20,30,50,.06)}
 .tabs button.on{background:#14181f;color:#fff}
 .sample{background:#b91c1c;color:#fff;padding:9px;border-radius:12px;text-align:center;font-weight:700;margin-bottom:12px;font-size:15px}
-.card{background:#fff;border-radius:22px;padding:18px 16px 16px;margin-bottom:14px;box-shadow:0 2px 10px rgba(20,30,50,.05)}
+.card{background:#fff;border-radius:22px;padding:16px 14px 12px;margin-bottom:10px;box-shadow:0 2px 10px rgba(20,30,50,.05)}
 .head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.head>div:first-child{min-width:0;flex:1 1 auto}.head>div:last-child{flex:none;text-align:right}
 .name{font-size:clamp(17px,5vw,24px);font-weight:800;letter-spacing:-.5px;display:flex;align-items:center;gap:7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dot{width:13px;height:13px;border-radius:50%;flex:none}
@@ -51,7 +51,7 @@ h1{font-size:19px;font-weight:800;text-align:center;margin:6px 0 4px}
 canvas{width:100%;display:block;margin-top:8px}
 .axis{display:flex;justify-content:space-between;color:#6b7280;font-size:13px;margin-top:2px}
 .window{color:#4b5563;font-size:13px;margin:10px 0 12px}
-.levels{display:flex;gap:14px;flex-wrap:wrap;font-size:17px;font-weight:700;align-items:center}
+.levels{display:flex;gap:12px;flex-wrap:wrap;font-size:16px;font-weight:700;align-items:center}
 .levels .buy{color:#0a9d6c}.levels .sell{color:#d92323}.levels .stop{color:#2563eb}
 .levels .edit{margin-left:auto;background:#f4f6fa;color:#374151;border:0;border-radius:999px;padding:7px 14px;font-size:13px;font-weight:600}
 .daywrap{margin-top:18px;border-top:1px solid #e5e9f0;padding-top:12px}
@@ -62,7 +62,7 @@ canvas.day{margin-top:4px}
 .empty{background:#fff;border-radius:26px;padding:34px 24px;text-align:center;color:#4b5563;font-size:18px;line-height:1.7}
 </style></head><body><div class="wrap">
 <h1>실시간 단타 종목 그래프</h1>
-<div class="sub">3종목 변동성 한눈에 · 2초 갱신 · 종목 누르면 상세 · V227</div>
+<div class="sub">3종목 변동성 한눈에 · 2초 갱신 · 종목 누르면 상세 · V228</div>
 <div id="sample" class="sample" style="display:none">샘플 화면입니다 · 실제 시세가 아닙니다</div>
 <div class="tabs"><button id="tabKR" class="on">국장</button><button id="tabUS">미장</button></div>
 <div id="cards"></div>
@@ -123,11 +123,18 @@ function appendLive(item){
   if(item.pts.length<2)item.pts=arr.slice();
   if(!item.day||item.day.length<2)item.day=dayArr.slice();
   const lastMin=item.pts.filter(p=>now-new Date(p[0]).getTime()<=60000);
-  if(lastMin.length>=2){
-    const vals=lastMin.map(p=>p[1]);
+  const before=item.pts.filter(p=>now-new Date(p[0]).getTime()>60000).pop();
+  const win=before&&lastMin.length?[before].concat(lastMin):lastMin;
+  if(win.length>=2){
+    const vals=win.map(p=>p[1]);
     item.one_min_range_pct=Math.round((Math.max(...vals)/Math.min(...vals)-1)*10000)/100;
     item.one_min_change_pct=Math.round((vals[vals.length-1]/vals[0]-1)*10000)/100;
-    item.one_min_ready=(now-new Date(lastMin[0][0]).getTime())>=15000||lastMin.length>=8;
+    item.one_min_ready=true;
+  }else if(item.pts.length>=2){
+    const vals=item.pts.slice(-2).map(p=>p[1]);
+    item.one_min_range_pct=Math.round((Math.max(...vals)/Math.min(...vals)-1)*10000)/100;
+    item.one_min_change_pct=Math.round((vals[1]/vals[0]-1)*10000)/100;
+    item.one_min_ready=true;
   }else{item.one_min_ready=false;}
   return item;
 }
@@ -138,12 +145,14 @@ async function fetchJsonTimeout(url,ms){
   finally{clearTimeout(t);}
 }
 // V224: 네이버 폴링은 타 도메인 CORS를 막으므로 직접 → 공개 프록시 순으로 시도한다.
+let naverRoute=0;
 async function fetchNaver(codes){
   const target='https://polling.finance.naver.com/api/realtime/domestic/stock/'+codes.join(',');
-  const urls=[target+'?t='+Date.now(),
-    'https://api.allorigins.win/raw?url='+encodeURIComponent(target),
-    'https://api.codetabs.com/v1/proxy?quest='+encodeURIComponent(target)];
-  for(const u of urls){try{const j=await fetchJsonTimeout(u,4500);if(j&&j.datas)return j;}catch(e){}}
+  const makers=[()=>target+'?t='+Date.now(),
+    ()=>'https://api.allorigins.win/raw?url='+encodeURIComponent(target+'?t='+Date.now()),
+    ()=>'https://api.codetabs.com/v1/proxy?quest='+encodeURIComponent(target)];
+  const order=[naverRoute,...makers.keys()].filter((v,i,a)=>a.indexOf(v)===i);
+  for(const i of order){try{const j=await fetchJsonTimeout(makers[i](),1800);if(j&&j.datas){naverRoute=i;return j;}}catch(e){}}
   return null;
 }
 async function naverOverlay(items){
@@ -175,8 +184,8 @@ const num=v=>{const n=Number(String(v??'').replace(/,/g,''));return isFinite(n)&
 const fmt=(v,m)=>v==null?'—':(m==='US'?'$'+Number(v).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}):Math.round(v).toLocaleString()+'원');
 const fmtNum=(v,m)=>v==null?'—':(m==='US'?Number(v).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}):Math.round(v).toLocaleString());
 const signPct=v=>v==null?'—':(v>=0?'+':'')+Number(v).toFixed(2)+'%';
-const hhmmss=t=>new Date(t).toLocaleTimeString('ko-KR',{hour12:false});
-const hhmm=t=>new Date(t).toLocaleTimeString('ko-KR',{hour12:false,hour:'2-digit',minute:'2-digit'});
+const hhmmss=t=>{const d=new Date(t);const z=n=>String(n).padStart(2,'0');return z(d.getHours())+':'+z(d.getMinutes())+':'+z(d.getSeconds());};
+const hhmm=t=>{const d=new Date(t);const z=n=>String(n).padStart(2,'0');return z(d.getHours())+':'+z(d.getMinutes());};
 
 function levelsOf(s){
   const pick=(...keys)=>{for(const k of keys){const v=num(s[k]);if(v)return v;}return null;};
@@ -250,7 +259,7 @@ if(seedPts.length&&codesParam.length===1){
   seedPts.forEach(x=>{const t=new Date(Number(x[0])*1000).toISOString();if(!arr.length||arr[arr.length-1][0]!==t)arr.push([t,num(x[1])]);});
   dayTicksByCode[codesParam[0]]=arr.slice();
 }
-// V227: 네이버 폴링/프록시가 실패해도 해시 초기 포인트·타점으로 카드를 먼저 보여준다.
+// V228: 네이버 폴링/프록시가 실패해도 해시 초기 포인트·타점으로 카드를 먼저 보여준다.
 function seedItems(){
   if(market!=='KR'||!codesParam.length)return [];
   return codesParam.map(code=>{
@@ -357,7 +366,7 @@ function drawGraph(cv,s,color,height){
   c.fillStyle=color;c.beginPath();c.arc(x(pts.length-1),y(last),5,0,7);c.fill();
   c.fillStyle='#fff';c.beginPath();c.arc(x(pts.length-1),y(last),2.2,0,7);c.fill();
   // level labels on top of area fill (매수=지정가, 손절=이탈가, 매도=목표가)
-  const label=(v,color,text)=>{if(!v||v<lo||v>hi)return;c.font='bold 11px sans-serif';const t=text+' '+fmtNum(v,s.market);const w=c.measureText(t).width+10;const xx=2;const yy=Math.max(12,Math.min(H-6,y(v)-4));c.fillStyle='rgba(255,255,255,.55)';c.beginPath();c.roundRect(xx,yy-11,w,16,5);c.fill();c.fillStyle=color;c.fillText(t,xx+5,yy+1);};
+  const label=(v,color,text)=>{if(!v||v<lo||v>hi)return;c.font='bold 11px sans-serif';const t=text+' '+fmtNum(v,s.market);const w=c.measureText(t).width+10;const xx=2;const yy=Math.max(14,Math.min(H-14,y(v)-4));c.fillStyle='rgba(255,255,255,.55)';c.beginPath();c.roundRect(xx,yy-11,w,16,5);c.fill();c.fillStyle=color;c.fillText(t,xx+5,yy+1);};
   label(L.buy,'#0a9d6c',L.buyLabel||'매수');
   label(L.stop,'#2563eb','손절');
   label(L.sell,'#d92323','매도');
@@ -431,7 +440,7 @@ function cardHTML(s,i,compact){
       </div>
       <div>
         <div class="pricerow"><span class="chip ${dir}">${delta>0?'▲':delta<0?'▼':'―'} ${fmtNum(Math.abs(delta),s.market)}${s.market==='US'?'':'원'}</span><span class="price ${pctDir}">${fmt(s.price,s.market)}</span></div>
-        <div class="pct ${pctDir}"><span>${signPct(pct)}</span></div>
+        ${pct==null?'':`<div class="pct ${pctDir}"><span>${signPct(pct)}</span></div>`}
       </div>
     </div>
     <div class="boxes">
@@ -505,5 +514,5 @@ function setTab(){
 }
 document.getElementById('tabKR').onclick=()=>{market='KR';selected=null;selectedCode=null;pinnedItem=null;setTab();};
 document.getElementById('tabUS').onclick=()=>{market='US';selected=null;selectedCode=null;pinnedItem=null;setTab();};
-setTab();setInterval(load,2000);
+setTab();let loadBusy=false;setInterval(async()=>{if(loadBusy)return;loadBusy=true;try{await load();}finally{loadBusy=false;}},2000);
 </script></body></html>
