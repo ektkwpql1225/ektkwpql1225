@@ -62,7 +62,7 @@ canvas.day{margin-top:4px}
 .empty{background:#fff;border-radius:26px;padding:34px 24px;text-align:center;color:#4b5563;font-size:18px;line-height:1.7}
 </style></head><body><div class="wrap">
 <h1>실시간 단타 종목 그래프</h1>
-<div id="prog" style="height:5px;background:#e5e7eb;border-radius:99px;overflow:hidden;margin:0 2px 10px"><div id="progbar" style="height:100%;width:0;background:#e11d2e;transition:width .3s linear"></div></div><div id="fetchstat" style="text-align:center;color:#6b7280;font-size:13px;margin:-6px 0 10px">조회 중…</div><div class="sub">3종목 변동성 한눈에 · 2초 갱신 · 종목 누르면 상세 · V237</div>
+<div id="prog" style="height:5px;background:#e5e7eb;border-radius:99px;overflow:hidden;margin:0 2px 10px"><div id="progbar" style="height:100%;width:0;background:#e11d2e;transition:width .3s linear"></div></div><div id="fetchstat" style="text-align:center;color:#6b7280;font-size:13px;margin:-6px 0 10px">조회 중…</div><div class="sub">3종목 변동성 한눈에 · 2초 갱신 · 종목 누르면 상세 · V238</div>
 <div id="sample" class="sample" style="display:none">샘플 화면입니다 · 실제 시세가 아닙니다</div>
 <div class="tabs"><button id="tabKR" class="on">국장</button><button id="tabUS">미장</button></div>
 <div id="cards"></div>
@@ -95,7 +95,7 @@ const sessionDay={};
 const liveTicks={};
 let sessionDate=new Date().toDateString();
 let selected=null;let selectedCode=null;let pinnedItem=null;let lastItems=[];
-let loadBusy=false,loadSeq=0; // V237: tick 겹침 방지
+let loadBusy=false,loadSeq=0; // V238: tick 겹침 방지
 function checkDateReset(){
   const today=new Date().toDateString();
   if(today!==sessionDate){sessionDate=today;Object.keys(liveTicks).forEach(k=>delete liveTicks[k]);Object.keys(ticksByCode).forEach(k=>delete ticksByCode[k]);Object.keys(dayTicksByCode).forEach(k=>delete dayTicksByCode[k]);Object.keys(sessionDay).forEach(k=>delete sessionDay[k]);Object.keys(lastTradeKey).forEach(k=>delete lastTradeKey[k]);}
@@ -121,16 +121,20 @@ function appendLive(item){
     if(arr.length&&arr[arr.length-1][0]===tradedAt)arr[arr.length-1][1]=item.price;
     if(dayArr.length&&dayArr[dayArr.length-1][0]===tradedAt)dayArr[dayArr.length-1][1]=item.price;
   }
-  while(arr.length&&now-new Date(arr[0][0]).getTime()>600000)arr.shift();
-  const base=(item.pts||[]).filter(p=>now-new Date(p[0]).getTime()<=600000);
   const byTime=new Map();
-  base.concat(arr).forEach(p=>{byTime.set(p[0],p);}); // 같은 체결시각은 하나, 최신값만
-  item.pts=[...byTime.values()].sort((a,b)=>new Date(a[0])-new Date(b[0]));
-  if(item.pts.length<2)item.pts=arr.slice();
-  if(!item.day||item.day.length<2)item.day=dayArr.slice();
-  // 실제 최근 1분 구간 점만 사용한다. 1분보다 오래된 점과 비교하지 않는다.
-  const latest=item.pts.length?new Date(item.pts[item.pts.length-1][0]).getTime():0;
-  const win=item.pts.filter(p=>{const age=now-new Date(p[0]).getTime();return age>=0&&age<=60000;});
+  (item.day||[]).concat(item.pts||[],dayArr,arr).forEach(p=>{if(p&&p[0]&&p[1])byTime.set(p[0],p);});
+  const all=[...byTime.values()].sort((a,b)=>new Date(a[0])-new Date(b[0]));
+  const latestAll=all.length?new Date(all[all.length-1][0]).getTime():0;
+  // 휴장/장마감: 마지막 거래일 분봉을 버리지 않고 그날 마지막 10분을 확대해 보여준다.
+  item.closed=!!(latestAll&&now-latestAll>600000);
+  const anchor=item.closed?latestAll:now;
+  while(arr.length&&anchor-new Date(arr[0][0]).getTime()>600000)arr.shift();
+  item.pts=all.filter(p=>{const age=anchor-new Date(p[0]).getTime();return age>=-60000&&age<=600000;});
+  if(item.pts.length<2)item.pts=all.slice(-2);
+  if(all.length>=2)item.day=all;
+  else if(!item.day||item.day.length<2)item.day=dayArr.slice();
+  // 장중은 현재 기준, 휴장은 마지막 거래일 마지막 1분 구간만 사용한다.
+  const win=item.pts.filter(p=>{const age=anchor-new Date(p[0]).getTime();return age>=-60000&&age<=60000;});
   if(win.length>=2){
     const vals=win.map(p=>p[1]);
     item.one_min_range_pct=Math.round((Math.max(...vals)/Math.min(...vals)-1)*10000)/100;
@@ -147,7 +151,7 @@ async function fetchJsonTimeout(url,ms){
 }
 // V224: 네이버 폴링은 타 도메인 CORS를 막으므로 직접 → 공개 프록시 순으로 시도한다.
 let naverRoute=0;
-// V237: Yahoo 폴백. 코스피(.KS)·코스닥(.KQ) 접미사를 모두 병렬 시도하고
+// V238: Yahoo 폴백. 코스피(.KS)·코스닥(.KQ) 접미사를 모두 병렬 시도하고
 // 가격 있는 첫 성공을 쓴다. 성공한 접미사는 캐시해 다음 틱부터 그것만 시도한다.
 // allorigins가 1초 안에 못 오면 대체 프록시(codetabs·corsproxy)를 헤지로 시작한다.
 const yahooSuffix={};
@@ -192,7 +196,7 @@ async function fetchNaver(codes){
     ()=>'https://api.allorigins.win/raw?url='+encodeURIComponent(target+'?t='+Date.now()),
     ()=>'https://api.codetabs.com/v1/proxy?quest='+encodeURIComponent(target),
     ()=>'https://corsproxy.io/?url='+encodeURIComponent(target)];
-  // V233: 네이버 4경로 병렬 경합+9초. V237: 전부 실패할 때까지 기다리면
+  // V233: 네이버 4경로 병렬 경합+9초. V238: 전부 실패할 때까지 기다리면
   // 가격 갱신이 최소 9초 늦으므로, 네이버에 1.5초 헤드스타트만 주고
   // Yahoo 폴백을 병렬로 시작해 먼저 성공한 쪽을 쓴다.
   const tries=makers.map((m,i)=>fetchJsonTimeout(m(),9000).then(j=>{if(j&&j.datas&&j.datas.length){naverRoute=i;return j;}throw new Error('bad');}));
@@ -206,6 +210,46 @@ async function fetchNaver(codes){
     clearTimeout(yahooTimer); // 네이버가 헤드스타트 안에 오면 Yahoo는 시작하지 않는다
     return j;
   }catch(e){clearTimeout(yahooTimer);return null;}
+}
+
+// V238: 휴장 시 마지막 거래일 분봉(Yahoo 1m/5d)을 가져와 빈 그래프를 막는다.
+const barsCache={};
+async function fetchMinuteBars(code){
+  if(barsCache[code])return barsCache[code];
+  const suffixes=yahooSuffix[code]?[yahooSuffix[code]]:['.KS','.KQ'];
+  const attempts=[];
+  for(const suf of suffixes){
+    const y='https://query1.finance.yahoo.com/v8/finance/chart/'+code+suf+'?interval=1m&range=5d';
+    ['https://api.allorigins.win/raw?url='+encodeURIComponent(y),
+     'https://api.codetabs.com/v1/proxy?quest='+encodeURIComponent(y),
+     'https://corsproxy.io/?url='+encodeURIComponent(y)].forEach(u=>{
+      attempts.push(fetchJsonTimeout(u,7000).then(j=>{
+        const r=j&&j.chart&&j.chart.result&&j.chart.result[0];
+        const ts=r&&r.timestamp,cl=r&&r.indicators&&r.indicators.quote&&r.indicators.quote[0]&&r.indicators.quote[0].close;
+        if(!ts||!cl)throw new Error('bad');
+        const pts=ts.map((t,i)=>[new Date(t*1000).toISOString(),cl[i]]).filter(p=>p[1]>0);
+        if(pts.length<2)throw new Error('few');
+        yahooSuffix[code]=suf;return pts;
+      }));
+    });
+  }
+  try{const pts=await Promise.any(attempts);barsCache[code]=pts;return pts;}catch(e){return null;}
+}
+async function barsOverlay(items){
+  const now=Date.now();
+  await Promise.all(items.map(async it=>{
+    const pts=it.pts||[];const latest=pts.length?new Date(pts[pts.length-1][0]).getTime():0;
+    const tick=it.last_tick_at?new Date(it.last_tick_at).getTime():0;
+    if(pts.length>=10&&now-Math.max(latest,tick)<=600000)return;
+    const bars=await fetchMinuteBars(it.code);if(!bars)return;
+    // 마지막 거래일만 하루 보조로, 최근10분은 appendLive가 마지막 구간으로 자른다.
+    const lastDay=new Date(bars[bars.length-1][0]).toDateString();
+    const dayBars=bars.filter(p=>new Date(p[0]).toDateString()===lastDay);
+    it.day=dayBars.length>=2?dayBars:bars;
+    it.pts=it.day.slice();
+    if(!it.last_tick_at)it.last_tick_at=bars[bars.length-1][0];
+  }));
+  return items;
 }
 async function naverOverlay(items){
   if(market!=='KR')return items;
@@ -327,7 +371,7 @@ function seedItems(){
   });
 }
 async function load(){
-  // V237: 이전 조회가 진행 중이면 새 tick을 건너뛴다. 오래된 응답이
+  // V238: 이전 조회가 진행 중이면 새 tick을 건너뛴다. 오래된 응답이
   // 새 응답을 덮어쓰는 것을 막고, 시퀀스로도 렌더 순서를 지킨다.
   if(loadBusy)return;
   loadBusy=true;const seq=++loadSeq;
@@ -341,7 +385,7 @@ async function loadInner(seq){
   if(!(market==='KR'&&codes.length)){
     try{
       const r=await fetch('chart_'+market+'.json?t='+Date.now(),{cache:'no-store'});
-      if(r.ok){let items=normalize(await r.json());if(items.length){items=await naverOverlay(items);render(items.map(appendLive));return;}}
+      if(r.ok){let items=normalize(await r.json());if(items.length){items=await naverOverlay(items);items=await barsOverlay(items);render(items.map(appendLive));return;}}
     }catch(e){}
   }
   if(market==='KR'&&codes.length){
@@ -370,11 +414,11 @@ async function loadInner(seq){
           one_min_change_pct:lastMin.length>1?Math.round((lastMin[lastMin.length-1]/lastMin[0]-1)*10000)/100:null,
           levels:{buy:num(q.get('buy')),sell:num(q.get('sell')),stop:num(q.get('stop')),buyLabel:''}};
       }).filter(Boolean);
-      if(items.length){render(items.map(appendLive));return;}
+      if(items.length){await barsOverlay(items);render(items.map(appendLive));return;}
     }catch(e){}
   }
   const fb=seedItems();
-  if(fb.length){render(fb.map(appendLive));return;}
+  if(fb.length){await barsOverlay(fb);render(fb.map(appendLive));return;}
   document.getElementById('cards').innerHTML='<div class="empty">아직 데이터가 없어요.<br>봇 카드가 발송되면 그래프가 채워집니다.</div>';
 }
 function drawGraph(cv,s,color,height){
@@ -502,9 +546,9 @@ function cardHTML(s,i,compact){
       </div>
     </div>
     <div class="boxes">
-      <div class="box"><div class="lb">최근 1분 변동폭</div><div class="vl">${s.one_min_ready===false?'수집 중':(s.one_min_range_pct==null?'수집 중':Number(s.one_min_range_pct).toFixed(2)+'%')}</div></div>
+      <div class="box"><div class="lb">${s.closed?'마지막 1분 변동폭':'최근 1분 변동폭'}</div><div class="vl">${s.one_min_ready===false?'수집 중':(s.one_min_range_pct==null?'수집 중':Number(s.one_min_range_pct).toFixed(2)+'%')}</div></div>
       <div class="box"><div class="lb">1분 전 대비</div><div class="vl ${(s.one_min_change_pct??0)>=0?'up':'down'}">${s.one_min_ready===false?'수집 중':signPct(s.one_min_change_pct)}</div></div>
-      <div class="box"><div class="lb">${s.last_tick_at?'마지막 틱':'조회 시각'}</div><div class="vl">${(s.last_tick_at||s.fetched_at)?hhmmss(s.last_tick_at||s.fetched_at):'—'}</div></div>
+      <div class="box"><div class="lb">${s.closed?'마지막 거래일 틱':(s.last_tick_at?'마지막 틱':'조회 시각')}</div><div class="vl">${(s.last_tick_at||s.fetched_at)?hhmmss(s.last_tick_at||s.fetched_at):'—'}</div></div>
     </div>
     ${(L.buy&&buyDist!=null)?(buyLabel==='눌림매수'
       ?`<div class="hl">눌림선까지 ${buyDist.toFixed(2)}% &nbsp; 10분 고 ${fmtNum(vals.length?Math.max(...vals):null,s.market)} · 저 ${fmtNum(vals.length?Math.min(...vals):null,s.market)}<br>당일 고 ${fmtNum(dHi,s.market)} · 저 ${fmtNum(dLo,s.market)}</div>`
@@ -515,7 +559,7 @@ function cardHTML(s,i,compact){
     당일 고 ${fmtNum(dHi,s.market)} · 저 ${fmtNum(dLo,s.market)}</div>`}
     <canvas data-i="${i}"></canvas>
     <div class="axis"><span>${t0?hhmm(t0):''}</span><span>${t1?hhmm(t1):''}</span></div>
-    <div class="window">${t0?hhmmss(t0):''} ~ ${t1?hhmmss(t1):''} · 오른쪽 끝 점이 ${s.last_tick_at?'마지막 틱':'마지막 조회값'}</div>
+    <div class="window">${t0?hhmmss(t0):''} ~ ${t1?hhmmss(t1):''} · ${s.closed?'휴장 · 마지막 거래일 분봉 · ':''}오른쪽 끝 점이 ${s.last_tick_at?'마지막 틱':'마지막 조회값'}</div>
     <div class="levels">
       ${L.buy?`<span class="buy">${buyLabel} ${fmtNum(L.buy,s.market)}</span>`:''}
       ${L.sell?`<span class="sell">매도 ${fmtNum(L.sell,s.market)}</span>`:''}
@@ -523,7 +567,7 @@ function cardHTML(s,i,compact){
       ${(!L.buy&&!L.sell&&!L.stop)?'<span style="color:#6b7280">관찰 후보 · 타점 없음</span>':''}
       ${(L.buy||L.sell||L.stop)?'<button class="edit" type="button">타점 수정</button>':''}
     </div>
-    ${compact?'':`<div class="daywrap">
+    ${`<div class="daywrap">
       <div class="dayhead"><b>하루 전체 흐름</b><span>당일 고 ${fmtNum(dHi,s.market)} · 저 ${fmtNum(dLo,s.market)} · 현재 ${fmtNum(s.price,s.market)}</span></div>
       <canvas class="day" data-day="${i}"></canvas>
       <div class="axis dayaxis"><span>${s.day&&s.day.length?hhmm(s.day[0][0]):''}</span><span>${s.day&&s.day.length?hhmm(s.day[s.day.length-1][0]):''}</span></div>
@@ -560,6 +604,8 @@ function render(items){
   items.forEach((s,i)=>{
     const cv=el.querySelector(`canvas[data-i="${i}"]`);
     if(cv)drawGraph(cv,s,COLORS[i%COLORS.length],200);
+    const dv=el.querySelector(`canvas[data-day="${i}"]`);
+    if(dv)drawDay(dv,s,COLORS[i%COLORS.length]);
   });
   el.querySelectorAll('[data-sel]').forEach(row=>{
     row.onclick=()=>{const s=lastItems[Number(row.dataset.sel)];selected=Number(row.dataset.sel);selectedCode=s?(s.code||s.name):null;pinnedItem=s||null;render(lastItems);window.scrollTo(0,0);};
