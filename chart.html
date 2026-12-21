@@ -62,7 +62,7 @@ canvas.day{margin-top:4px}
 .empty{background:#fff;border-radius:26px;padding:34px 24px;text-align:center;color:#4b5563;font-size:18px;line-height:1.7}
 </style></head><body><div class="wrap">
 <h1>실시간 단타 종목 그래프</h1>
-<div id="prog" style="height:5px;background:#e5e7eb;border-radius:99px;overflow:hidden;margin:0 2px 10px"><div id="progbar" style="height:100%;width:0;background:#e11d2e;transition:width .3s linear"></div></div><div id="fetchstat" style="text-align:center;color:#6b7280;font-size:13px;margin:-6px 0 10px">조회 중…</div><div class="sub">3종목 변동성 한눈에 · 2초 갱신 · 종목 누르면 상세 · V239</div>
+<div id="prog" style="height:5px;background:#e5e7eb;border-radius:99px;overflow:hidden;margin:0 2px 10px"><div id="progbar" style="height:100%;width:0;background:#e11d2e;transition:width .3s linear"></div></div><div id="fetchstat" style="text-align:center;color:#6b7280;font-size:13px;margin:-6px 0 10px">조회 중…</div><div class="sub">3종목 변동성 한눈에 · 2초 갱신 · 종목 누르면 상세 · V240</div>
 <div id="sample" class="sample" style="display:none">샘플 화면입니다 · 실제 시세가 아닙니다</div>
 <div class="tabs"><button id="tabKR" class="on">국장</button><button id="tabUS">미장</button></div>
 <div id="cards"></div>
@@ -95,7 +95,10 @@ const sessionDay={};
 const liveTicks={};
 let sessionDate=new Date().toDateString();
 let selected=null;let selectedCode=null;let pinnedItem=null;let lastItems=[];
-let loadBusy=false,loadSeq=0; // V239: tick 겹침 방지
+let loadBusy=false,loadSeq=0; // V240: tick 겹침 방지
+function kstParts(d){const f=new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Seoul',weekday:'short',hour:'2-digit',minute:'2-digit',hour12:false});const o={};f.formatToParts(d||new Date()).forEach(x=>o[x.type]=x.value);return o;}
+function marketOpenKST(){const o=kstParts();if(o.weekday==='Sat'||o.weekday==='Sun')return false;const m=(Number(o.hour)%24)*60+Number(o.minute);return m>=540&&m<=930;}
+function kstDay(t){return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(t));}
 function checkDateReset(){
   const today=new Date().toDateString();
   if(today!==sessionDate){sessionDate=today;Object.keys(liveTicks).forEach(k=>delete liveTicks[k]);Object.keys(ticksByCode).forEach(k=>delete ticksByCode[k]);Object.keys(dayTicksByCode).forEach(k=>delete dayTicksByCode[k]);Object.keys(sessionDay).forEach(k=>delete sessionDay[k]);Object.keys(lastTradeKey).forEach(k=>delete lastTradeKey[k]);}
@@ -125,8 +128,11 @@ function appendLive(item){
   (item.day||[]).concat(item.pts||[],dayArr,arr).forEach(p=>{if(p&&p[0]&&p[1])byTime.set(p[0],p);});
   const all=[...byTime.values()].sort((a,b)=>new Date(a[0])-new Date(b[0]));
   const latestAll=all.length?new Date(all[all.length-1][0]).getTime():0;
-  // 휴장/장마감: 마지막 거래일 분봉을 버리지 않고 그날 마지막 10분을 확대해 보여준다.
-  item.closed=!!(latestAll&&now-latestAll>600000);
+  // V240: 장중(평일 09:00~15:30 KST)이고 오늘 틱이면 오래된 seed 때문에
+  // 휴장으로 표시하지 않는다. 휴장은 장외이거나 틱 날짜가 오늘이 아닐 때만.
+  const stale=!!(latestAll&&now-latestAll>600000);
+  item.closed=!!(stale&&(!marketOpenKST()||kstDay(latestAll)!==kstDay(now)));
+  item.stale_live=!!(stale&&!item.closed);
   const anchor=item.closed?latestAll:now;
   while(arr.length&&anchor-new Date(arr[0][0]).getTime()>600000)arr.shift();
   item.pts=all.filter(p=>{const age=anchor-new Date(p[0]).getTime();return age>=-60000&&age<=600000;});
@@ -144,6 +150,16 @@ function appendLive(item){
   return item;
 }
 
+// V240: 2026-12-21 실측 — allorigins 타임아웃/408, codetabs 521,
+// corsproxy.io 401, cors.lol 401로 전부 죽었고 corsproxy.site만
+// 네이버·Yahoo 모두 ACAO:* 로 0.5~1.5초에 응답했다. 살아있는 경로를
+// 맨 앞에 두고 죽은 경로는 짧은 타임아웃 헤지로만 남긴다.
+let lastFetchOk=0,lastFetchSrc='';
+const PROXIES=[
+  u=>'https://corsproxy.site/?'+encodeURIComponent(u),
+  u=>'https://api.allorigins.win/raw?url='+encodeURIComponent(u),
+  u=>'https://api.codetabs.com/v1/proxy?quest='+encodeURIComponent(u),
+  u=>'https://corsproxy.io/?url='+encodeURIComponent(u)];
 async function fetchJsonTimeout(url,ms){
   const ctl=new AbortController();const t=setTimeout(()=>ctl.abort(),ms||4000);
   try{const r=await fetch(url,{cache:'no-store',signal:ctl.signal});if(!r.ok)throw new Error(r.status);return await r.json();}
@@ -161,11 +177,9 @@ async function fetchYahooOne(code){
   const attempts=[];
   for(const suf of suffixes){
     const y='https://query1.finance.yahoo.com/v8/finance/chart/'+code+suf+'?interval=1m&range=1d';
-    const proxies=['https://api.allorigins.win/raw?url='+encodeURIComponent(y),
-      'https://api.codetabs.com/v1/proxy?quest='+encodeURIComponent(y),
-      'https://corsproxy.io/?url='+encodeURIComponent(y)];
+    const proxies=PROXIES.map(f=>f(y));
     proxies.forEach((u,pi)=>{
-      const run=()=>fetchJsonTimeout(u,6000).then(j=>{
+      const run=()=>fetchJsonTimeout(u,3500).then(j=>{
         const meta=j&&j.chart&&j.chart.result&&j.chart.result[0]&&j.chart.result[0].meta;
         if(meta&&meta.regularMarketPrice){
           yahooSuffix[code]=suf;
@@ -178,7 +192,7 @@ async function fetchYahooOne(code){
       });
       attempts.push(pi===0?run():new Promise((res,rej)=>setTimeout(()=>{
         if(done)rej(new Error('skip'));else run().then(res,rej);
-      },1000)));
+      },800)));
     });
   }
   try{const v=await Promise.any(attempts);done=true;return v;}
@@ -192,18 +206,15 @@ async function fetchYahoo(codes){
 }
 async function fetchNaver(codes){
   const target='https://polling.finance.naver.com/api/realtime/domestic/stock/'+codes.join(',');
-  const makers=[()=>target+'?t='+Date.now(),
-    ()=>'https://api.allorigins.win/raw?url='+encodeURIComponent(target+'?t='+Date.now()),
-    ()=>'https://api.codetabs.com/v1/proxy?quest='+encodeURIComponent(target),
-    ()=>'https://corsproxy.io/?url='+encodeURIComponent(target)];
+  const makers=[...PROXIES.map(f=>()=>f(target+'?t='+Date.now())),()=>target+'?t='+Date.now()];
   // V233: 네이버 4경로 병렬 경합+9초. V239: 전부 실패할 때까지 기다리면
   // 가격 갱신이 최소 9초 늦으므로, 네이버에 1.5초 헤드스타트만 주고
   // Yahoo 폴백을 병렬로 시작해 먼저 성공한 쪽을 쓴다.
-  const tries=makers.map((m,i)=>fetchJsonTimeout(m(),9000).then(j=>{if(j&&j.datas&&j.datas.length){naverRoute=i;return j;}throw new Error('bad');}));
+  const tries=makers.map((m,i)=>fetchJsonTimeout(m(),3500).then(j=>{if(j&&j.datas&&j.datas.length){naverRoute=i;lastFetchOk=Date.now();lastFetchSrc='네이버';return j;}throw new Error('bad');}));
   const naverPromise=Promise.any(tries);
   let yahooTimer=null;
   const yahooDelayed=new Promise((res,rej)=>{
-    yahooTimer=setTimeout(()=>{fetchYahoo(codes).then(res,rej);},1500);
+    yahooTimer=setTimeout(()=>{fetchYahoo(codes).then(j=>{lastFetchOk=Date.now();lastFetchSrc='Yahoo';res(j);},rej);},1200);
   });
   try{
     const j=await Promise.any([naverPromise,yahooDelayed]);
@@ -213,17 +224,16 @@ async function fetchNaver(codes){
 }
 
 // V239: 휴장 시 마지막 거래일 분봉(Yahoo 1m/5d)을 가져와 빈 그래프를 막는다.
-const barsCache={};
+const barsCache={}; // code -> {at,pts} 실패도 캐시해 매 틱 재시도로 조회가 막히지 않게
 async function fetchMinuteBars(code){
-  if(barsCache[code])return barsCache[code];
+  const c=barsCache[code];
+  if(c&&(c.pts||Date.now()-c.at<300000))return c.pts;
   const suffixes=yahooSuffix[code]?[yahooSuffix[code]]:['.KS','.KQ'];
   const attempts=[];
   for(const suf of suffixes){
     const y='https://query1.finance.yahoo.com/v8/finance/chart/'+code+suf+'?interval=1m&range=5d';
-    ['https://api.allorigins.win/raw?url='+encodeURIComponent(y),
-     'https://api.codetabs.com/v1/proxy?quest='+encodeURIComponent(y),
-     'https://corsproxy.io/?url='+encodeURIComponent(y)].forEach(u=>{
-      attempts.push(fetchJsonTimeout(u,7000).then(j=>{
+    PROXIES.map(f=>f(y)).forEach(u=>{
+      attempts.push(fetchJsonTimeout(u,3500).then(j=>{
         const r=j&&j.chart&&j.chart.result&&j.chart.result[0];
         const ts=r&&r.timestamp,cl=r&&r.indicators&&r.indicators.quote&&r.indicators.quote[0]&&r.indicators.quote[0].close;
         if(!ts||!cl)throw new Error('bad');
@@ -233,24 +243,32 @@ async function fetchMinuteBars(code){
       }));
     });
   }
-  try{const pts=await Promise.any(attempts);barsCache[code]=pts;return pts;}catch(e){return null;}
+  try{const pts=await Promise.any(attempts);barsCache[code]={at:Date.now(),pts};return pts;}catch(e){barsCache[code]={at:Date.now(),pts:null};return null;}
 }
-async function barsOverlay(items){
+// V240: 분봉 보강은 실시간 조회를 절대 막지 않는다. 백그라운드로 받아
+// 도착하면 그때 다시 그린다. (기존: 매 load마다 await 해 최대 7초씩 막힘)
+const barsPending={};
+function scheduleBars(items){
   const now=Date.now();
-  await Promise.all(items.map(async it=>{
+  items.forEach(it=>{
+    if(!it.code||barsPending[it.code])return;
     const pts=it.pts||[];const latest=pts.length?new Date(pts[pts.length-1][0]).getTime():0;
     const tick=it.last_tick_at?new Date(it.last_tick_at).getTime():0;
     if(pts.length>=10&&now-Math.max(latest,tick)<=600000)return;
-    const bars=await fetchMinuteBars(it.code);if(!bars)return;
-    // 마지막 거래일만 하루 보조로, 최근10분은 appendLive가 마지막 구간으로 자른다.
-    const lastDay=new Date(bars[bars.length-1][0]).toDateString();
-    const dayBars=bars.filter(p=>new Date(p[0]).toDateString()===lastDay);
-    it.day=dayBars.length>=2?dayBars:bars;
-    it.pts=it.day.slice();
-    if(!it.last_tick_at)it.last_tick_at=bars[bars.length-1][0];
-  }));
-  return items;
+    barsPending[it.code]=fetchMinuteBars(it.code).then(bars=>{
+      delete barsPending[it.code];
+      if(!bars||!lastItems.length)return;
+      const cur=lastItems.find(x=>x.code===it.code);if(!cur)return;
+      const lastDay=new Date(bars[bars.length-1][0]).toDateString();
+      const dayBars=bars.filter(p=>new Date(p[0]).toDateString()===lastDay);
+      cur.day=dayBars.length>=2?dayBars:bars;
+      if(!cur.pts||cur.pts.length<2)cur.pts=cur.day.slice();
+      if(!cur.last_tick_at)cur.last_tick_at=bars[bars.length-1][0];
+      render(lastItems.map(appendLive));
+    }).catch(()=>{delete barsPending[it.code];});
+  });
 }
+async function barsOverlay(items){scheduleBars(items);return items;}
 async function naverOverlay(items){
   if(market!=='KR')return items;
   const codes=items.map(i=>i.code).filter(c=>/^[0-9A-Z]{6}$/.test(c||''));
@@ -375,7 +393,9 @@ async function load(){
   // 새 응답을 덮어쓰는 것을 막고, 시퀀스로도 렌더 순서를 지킨다.
   if(loadBusy)return;
   loadBusy=true;const seq=++loadSeq;
-  try{await loadInner(seq);}finally{if(seq===loadSeq)loadBusy=false;}
+  try{await Promise.race([loadInner(seq),new Promise((_,rej)=>setTimeout(()=>rej(new Error('load-timeout')),6000))]);}
+  catch(e){}
+  finally{if(seq===loadSeq)loadBusy=false;}
 }
 async function loadInner(seq){
   if(sample){render(sampleItems());return;}
@@ -385,7 +405,7 @@ async function loadInner(seq){
   if(!(market==='KR'&&codes.length)){
     try{
       const r=await fetch('chart_'+market+'.json?t='+Date.now(),{cache:'no-store'});
-      if(r.ok){let items=normalize(await r.json());if(items.length){items=await naverOverlay(items);items=await barsOverlay(items);render(items.map(appendLive));return;}}
+      if(r.ok){let items=normalize(await r.json());if(items.length){items=await naverOverlay(items);if(seq!==loadSeq)return;scheduleBars(items);render(items.map(appendLive));return;}}
     }catch(e){}
   }
   if(market==='KR'&&codes.length){
@@ -414,11 +434,11 @@ async function loadInner(seq){
           one_min_change_pct:lastMin.length>1?Math.round((lastMin[lastMin.length-1]/lastMin[0]-1)*10000)/100:null,
           levels:{buy:num(q.get('buy')),sell:num(q.get('sell')),stop:num(q.get('stop')),buyLabel:''}};
       }).filter(Boolean);
-      if(items.length){await barsOverlay(items);render(items.map(appendLive));return;}
+      if(items.length){if(seq!==loadSeq)return;scheduleBars(items);render(items.map(appendLive));return;}
     }catch(e){}
   }
   const fb=seedItems();
-  if(fb.length){await barsOverlay(fb);render(fb.map(appendLive));return;}
+  if(fb.length){if(seq!==loadSeq)return;scheduleBars(fb);render(fb.map(appendLive));return;}
   document.getElementById('cards').innerHTML='<div class="empty">아직 데이터가 없어요.<br>봇 카드가 발송되면 그래프가 채워집니다.</div>';
 }
 function drawGraph(cv,s,color,height){
@@ -559,7 +579,7 @@ function cardHTML(s,i,compact){
     당일 고 ${fmtNum(dHi,s.market)} · 저 ${fmtNum(dLo,s.market)}</div>`}
     <canvas data-i="${i}"></canvas>
     <div class="axis"><span>${t0?hhmm(t0):''}</span><span>${t1?hhmm(t1):''}</span></div>
-    <div class="window">${t0?hhmmss(t0):''} ~ ${t1?hhmmss(t1):''} · ${s.closed?'휴장 · 마지막 거래일 분봉 · ':''}오른쪽 끝 점이 ${s.last_tick_at?'마지막 틱':'마지막 조회값'}</div>
+    <div class="window">${t0?hhmmss(t0):''} ~ ${t1?hhmmss(t1):''} · ${s.closed?'휴장 · 마지막 거래일 분봉 · ':(s.stale_live?'시세 지연 · 마지막 틱 기준 · ':'')}오른쪽 끝 점이 ${s.last_tick_at?'마지막 틱':'마지막 조회값'}</div>
     <div class="levels">
       ${L.buy?`<span class="buy">${buyLabel} ${fmtNum(L.buy,s.market)}</span>`:''}
       ${L.sell?`<span class="sell">매도 ${fmtNum(L.sell,s.market)}</span>`:''}
@@ -620,6 +640,6 @@ document.getElementById('tabKR').onclick=()=>{market='KR';selected=null;selected
 document.getElementById('tabUS').onclick=()=>{market='US';selected=null;selectedCode=null;pinnedItem=null;setTab();};
 setTab();let progT=Date.now();
 setInterval(()=>{const el=document.getElementById('progbar');if(el)el.style.width=Math.min(100,(Date.now()-progT)/20)+'%';},100);
-async function tick(){progT=Date.now();const st=document.getElementById('fetchstat');if(st)st.textContent='조회 중… '+hhmmss(new Date());if(loadBusy)return;try{await load();if(st&&!loadBusy)st.textContent='마지막 조회 '+hhmmss(new Date())+' · 2초마다 갱신';}catch(e){}}
+async function tick(){progT=Date.now();const st=document.getElementById('fetchstat');if(loadBusy)return;if(st)st.textContent='조회 중… '+hhmmss(new Date());try{await load();if(st){const ok=Date.now()-lastFetchOk<5000;st.textContent=ok?('마지막 조회 '+hhmmss(lastFetchOk)+(lastFetchSrc?' · '+lastFetchSrc:'')+' · 2초마다 갱신'):('조회 실패 · 재시도 중 '+hhmmss(new Date()));}}catch(e){}}
 tick();setInterval(tick,2000);
 </script></body></html>
