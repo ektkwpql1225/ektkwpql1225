@@ -62,10 +62,10 @@ canvas.day{margin-top:4px}
 .empty{background:#fff;border-radius:26px;padding:34px 24px;text-align:center;color:#4b5563;font-size:18px;line-height:1.7}
 </style></head><body><div class="wrap">
 <h1>실시간 단타 종목 그래프</h1>
-<div id="prog" style="height:5px;background:#e5e7eb;border-radius:99px;overflow:hidden;margin:0 2px 10px"><div id="progbar" style="height:100%;width:0;background:#e11d2e;transition:width .3s linear"></div></div><div id="fetchstat" style="text-align:center;color:#6b7280;font-size:13px;margin:-6px 0 10px">조회 중…</div><div class="sub">3종목 변동성 한눈에 · 2초 갱신 · 종목 누르면 상세 · V244</div>
+<div id="prog" style="height:5px;background:#e5e7eb;border-radius:99px;overflow:hidden;margin:0 2px 10px"><div id="progbar" style="height:100%;width:0;background:#e11d2e;transition:width .3s linear"></div></div><div id="fetchstat" style="text-align:center;color:#6b7280;font-size:13px;margin:-6px 0 10px">조회 중…</div><div class="sub">3종목 변동성 한눈에 · 2초 갱신 · 종목 누르면 상세 · V245</div>
 <div id="sample" class="sample" style="display:none">샘플 화면입니다 · 실제 시세가 아닙니다</div>
 <div class="tabs"><button id="tabKR" class="on">국장</button><button id="tabUS">미장</button></div>
-<div id="cards"></div>
+<div id="detail" class="card" style="display:none"></div><div id="cards"></div>
 </div>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script>
@@ -85,6 +85,7 @@ canvas.day{margin-top:4px}
   }catch(e){}
 })();
 const q=new URLSearchParams(location.hash.length>1&&location.hash.includes('=')?location.hash.slice(1):location.search);
+(function(){const raw=q.get('detail');if(!raw)return;const box=document.getElementById('detail');const lines=raw.split('|').map(x=>x.trim()).filter(Boolean);if(!lines.length)return;const h=document.createElement('div');h.textContent='판단 상세';h.style.cssText='font-size:19px;font-weight:800;margin-bottom:8px';box.appendChild(h);lines.forEach(t=>{const d=document.createElement('div');d.textContent=t;d.style.cssText='font-size:16px;line-height:1.55;color:#374151';box.appendChild(d);});box.style.display='block';})();
 let market=q.get('market')||'KR';
 const sample=q.get('sample')==='1';
 if(sample)document.getElementById('sample').style.display='block';
