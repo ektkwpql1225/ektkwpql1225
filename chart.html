@@ -62,7 +62,7 @@ canvas.day{margin-top:4px}
 .empty{background:#fff;border-radius:26px;padding:34px 24px;text-align:center;color:#4b5563;font-size:18px;line-height:1.7}
 </style></head><body><div class="wrap">
 <h1>실시간 단타 종목 그래프</h1>
-<div id="prog" style="height:5px;background:#e5e7eb;border-radius:99px;overflow:hidden;margin:0 2px 10px"><div id="progbar" style="height:100%;width:0;background:#e11d2e;transition:width .3s linear"></div></div><div id="fetchstat" style="text-align:center;color:#6b7280;font-size:13px;margin:-6px 0 10px">조회 중…</div><div class="sub">3종목 변동성 한눈에 · 2초 갱신 · 종목 누르면 상세 · V247</div>
+<div id="prog" style="height:5px;background:#e5e7eb;border-radius:99px;overflow:hidden;margin:0 2px 10px"><div id="progbar" style="height:100%;width:0;background:#e11d2e;transition:width .3s linear"></div></div><div id="fetchstat" style="text-align:center;color:#6b7280;font-size:13px;margin:-6px 0 10px">조회 중…</div><div class="sub">3종목 변동성 한눈에 · 2초 갱신 · 종목 누르면 상세 · V248</div>
 <div id="sample" class="sample" style="display:none">샘플 화면입니다 · 실제 시세가 아닙니다</div>
 <div class="tabs"><button id="tabKR" class="on">국장</button><button id="tabUS">미장</button></div>
 <div id="detail" class="card" style="display:none"></div><div id="cards"></div>
@@ -99,7 +99,7 @@ let selected=null;let selectedCode=null;let pinnedItem=null;let lastItems=[];
 let loadBusy=false,loadSeq=0; // V240: tick 겹침 방지
 function kstParts(d){const f=new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Seoul',weekday:'short',hour:'2-digit',minute:'2-digit',hour12:false});const o={};f.formatToParts(d||new Date()).forEach(x=>o[x.type]=x.value);return o;}
 function marketOpenKST(){const o=kstParts();if(o.weekday==='Sat'||o.weekday==='Sun')return false;const m=(Number(o.hour)%24)*60+Number(o.minute);return m>=540&&m<=930;}
-function marketOpenUS(){const f=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',hour:'2-digit',minute:'2-digit',hour12:false});const o={};f.formatToParts(new Date()).forEach(x=>o[x.type]=x.value);if(o.weekday==='Sat'||o.weekday==='Sun')return false;const m=(Number(o.hour)%24)*60+Number(o.minute);return m>=570&&m<=960;}
+function marketOpenUS(){const f=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',hour:'2-digit',minute:'2-digit',hour12:false});const o={};f.formatToParts(new Date()).forEach(x=>o[x.type]=x.value);if(o.weekday==='Sat'||o.weekday==='Sun')return false;const m=(Number(o.hour)%24)*60+Number(o.minute);return m>=240&&m<1200;} // V248: 프리·정규·애프터(04:00~20:00 ET) 모두 실시간 구간
 function marketOpenFor(mk){return mk==='US'?marketOpenUS():marketOpenKST();}
 function dayKeyFor(mk,t){return new Intl.DateTimeFormat('en-CA',{timeZone:mk==='US'?'America/New_York':'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(t));}
 function kstDay(t){return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(t));}
@@ -181,18 +181,39 @@ async function fetchYahooOne(code){
   let done=false;
   const suffixes=yahooSymbols(code).map(sy=>sy.slice(code.length));
   const attempts=[];
+  const isKR=/^[0-9A-Z]{6}$/.test(code);
   for(const suf of suffixes){
-    const y='https://query1.finance.yahoo.com/v8/finance/chart/'+encodeURIComponent(code+suf)+'?interval=1m&range=1d';
+    // V248: 미장은 includePrePost 없이는 정규장 종가(06:00 KST)에 멈춘다.
+    // chart meta에는 postMarketPrice가 없어 분봉 마지막 체결점을 쓴다.
+    const y='https://query1.finance.yahoo.com/v8/finance/chart/'+encodeURIComponent(code+suf)+'?interval=1m&range=1d'+(isKR?'':'&includePrePost=true');
     const proxies=PROXIES.map(f=>f(y));
     proxies.forEach((u,pi)=>{
       const run=()=>fetchJsonTimeout(u,3500).then(j=>{
-        const meta=j&&j.chart&&j.chart.result&&j.chart.result[0]&&j.chart.result[0].meta;
+        const r=j&&j.chart&&j.chart.result&&j.chart.result[0];
+        const meta=r&&r.meta;
         if(meta&&meta.regularMarketPrice){
           yahooSuffix[code]=suf;
-          return{itemCode:code,closePrice:meta.regularMarketPrice,
-            fluctuationsRatio:meta.chartPreviousClose?((meta.regularMarketPrice/meta.chartPreviousClose-1)*100):null,
-            highPrice:meta.regularMarketDayHigh,lowPrice:meta.regularMarketDayLow,
-            localTradedAt:meta.regularMarketTime?new Date(meta.regularMarketTime*1000).toISOString():null};
+          let price=meta.regularMarketPrice,stamp=meta.regularMarketTime||null;
+          let hi=meta.regularMarketDayHigh,lo=meta.regularMarketDayLow;
+          const ts=r.timestamp||[],cl=(r.indicators&&r.indicators.quote&&r.indicators.quote[0]&&r.indicators.quote[0].close)||[];
+          for(let i=ts.length-1;i>=0;i--){if(cl[i]>0){if(!stamp||ts[i]>stamp){price=cl[i];stamp=ts[i];}break;}}
+          if(!isKR){const vals=cl.filter(v=>v>0);if(vals.length){hi=Math.max(hi||0,...vals);lo=Math.min(lo||Infinity,...vals);}}
+          // 세션 판정: currentTradingPeriod 구간과 체결시각 대조
+          let session='';
+          const ctp=meta.currentTradingPeriod;
+          if(!isKR&&stamp&&ctp){
+            if(ctp.post&&stamp>=ctp.post.start&&stamp<ctp.post.end)session='애프터마켓';
+            else if(ctp.pre&&stamp>=ctp.pre.start&&stamp<ctp.pre.end)session='프리마켓';
+            else if(ctp.regular&&stamp>=ctp.regular.start&&stamp<=ctp.regular.end)session='정규장';
+            else if(ctp.post&&stamp>=ctp.post.end)session='미장 마감';
+          }
+          const basis=session==='애프터마켓'||session==='프리마켓'
+            ?session+' · 정규장 종가 $'+Number(meta.regularMarketPrice).toFixed(2)
+            :(session==='미장 마감'?'미장 마감 · 마지막 체결 기준':(session?session+' 거래 중':''));
+          return{itemCode:code,closePrice:price,
+            fluctuationsRatio:meta.chartPreviousClose?((price/meta.chartPreviousClose-1)*100):null,
+            highPrice:hi,lowPrice:lo,sessionLabel:basis,
+            localTradedAt:stamp?new Date(stamp*1000).toISOString():null};
         }
         throw new Error('bad');
       });
@@ -233,11 +254,11 @@ async function fetchNaver(codes){
 const barsCache={}; // code -> {at,pts} 실패도 캐시해 매 틱 재시도로 조회가 막히지 않게
 async function fetchMinuteBars(code){
   const c=barsCache[code];
-  if(c&&(c.pts||Date.now()-c.at<300000))return c.pts;
+  if(c&&Date.now()-c.at<300000)return c.pts; // V248: 성공 캐시도 5분 뒤 새로 받는다
   const suffixes=yahooSymbols(code).map(sy=>sy.slice(code.length));
   const attempts=[];
   for(const suf of suffixes){
-    const y='https://query1.finance.yahoo.com/v8/finance/chart/'+encodeURIComponent(code+suf)+'?interval=1m&range=5d';
+    const y='https://query1.finance.yahoo.com/v8/finance/chart/'+encodeURIComponent(code+suf)+'?interval=1m&range=5d'+(/^[0-9A-Z]{6}$/.test(code)?'':'&includePrePost=true');
     PROXIES.map(f=>f(y)).forEach(u=>{
       attempts.push(fetchJsonTimeout(u,3500).then(j=>{
         const r=j&&j.chart&&j.chart.result&&j.chart.result[0];
@@ -265,8 +286,10 @@ function scheduleBars(items){
       delete barsPending[it.code];
       if(!bars||!lastItems.length)return;
       const cur=lastItems.find(x=>x.code===it.code);if(!cur)return;
-      const lastDay=new Date(bars[bars.length-1][0]).toDateString();
-      const dayBars=bars.filter(p=>new Date(p[0]).toDateString()===lastDay);
+      const lastT=new Date(bars[bars.length-1][0]).getTime();
+      const dayBars=it.market==='US'
+        ?bars.filter(p=>lastT-new Date(p[0]).getTime()<=20*3600000)
+        :bars.filter(p=>new Date(p[0]).toDateString()===new Date(lastT).toDateString());
       cur.day=dayBars.length>=2?dayBars:bars;
       if(!cur.pts||cur.pts.length<2)cur.pts=cur.day.slice();
       if(!cur.last_tick_at)cur.last_tick_at=bars[bars.length-1][0];
@@ -433,7 +456,7 @@ async function loadInner(seq){
         const lastMin=arr.filter(x=>Date.now()-new Date(x[0]).getTime()<=60000).map(x=>x[1]);
         return{market:'US',name:(codes.length===1&&q.get('name'))||d.itemCode,code:d.itemCode,sector:q.get('sector')||'',
           price,pts:arr.slice(),day:dayArr.slice(),dayPct:d.fluctuationsRatio!=null?Number(d.fluctuationsRatio):(q.get('pct')!=null?Number(q.get('pct')):null),
-          dayHigh:num(d.highPrice),dayLow:num(d.lowPrice),
+          dayHigh:num(d.highPrice),dayLow:num(d.lowPrice),basis_label:d.sessionLabel||'',
           last_tick_at:tradedAt,fetched_at:new Date().toISOString(),
           one_min_range_pct:lastMin.length>1?Math.round((Math.max(...lastMin)/Math.min(...lastMin)-1)*10000)/100:null,
           one_min_change_pct:lastMin.length>1?Math.round((lastMin[lastMin.length-1]/lastMin[0]-1)*10000)/100:null,
@@ -602,7 +625,7 @@ function cardHTML(s,i,compact){
     <div class="boxes">
       <div class="box"><div class="lb">${s.closed?'마지막 1분 변동폭':'최근 1분 변동폭'}</div><div class="vl">${s.one_min_ready===false?'수집 중':(s.one_min_range_pct==null?'수집 중':Number(s.one_min_range_pct).toFixed(2)+'%')}</div></div>
       <div class="box"><div class="lb">1분 전 대비</div><div class="vl ${(s.one_min_change_pct??0)>=0?'up':'down'}">${s.one_min_ready===false?'수집 중':signPct(s.one_min_change_pct)}</div></div>
-      <div class="box"><div class="lb">${s.closed?'마지막 거래일 틱':(s.last_tick_at?'마지막 틱':'조회 시각')}</div><div class="vl">${(s.last_tick_at||s.fetched_at)?hhmmss(s.last_tick_at||s.fetched_at):'—'}</div></div>
+      <div class="box"><div class="lb">${s.closed?(s.market==='US'?'마지막 체결':'마지막 거래일 틱'):(s.last_tick_at?'마지막 틱':'조회 시각')}</div><div class="vl">${(s.last_tick_at||s.fetched_at)?hhmmss(s.last_tick_at||s.fetched_at):'—'}</div></div>
     </div>
     ${(L.buy&&buyDist!=null)?(buyLabel==='눌림매수'
       ?`<div class="hl">눌림선까지 ${buyDist.toFixed(2)}% &nbsp; 10분 고 ${fmtNum(vals.length?Math.max(...vals):null,s.market)} · 저 ${fmtNum(vals.length?Math.min(...vals):null,s.market)}<br>당일 고 ${fmtNum(dHi,s.market)} · 저 ${fmtNum(dLo,s.market)}</div>`
@@ -613,7 +636,7 @@ function cardHTML(s,i,compact){
     당일 고 ${fmtNum(dHi,s.market)} · 저 ${fmtNum(dLo,s.market)}</div>`}
     <canvas data-i="${i}"></canvas>
     <div class="axis"><span>${t0?hhmm(t0):''}</span><span>${t1?hhmm(t1):''}</span></div>
-    <div class="window">${t0?hhmmss(t0):''} ~ ${t1?hhmmss(t1):''} · ${s.closed?'휴장 · 마지막 거래일 분봉 · ':(s.stale_live?'시세 지연 · 마지막 틱 기준 · ':'')}오른쪽 끝 점이 ${s.last_tick_at?'마지막 틱':'마지막 조회값'}</div>
+    <div class="window">${t0?hhmmss(t0):''} ~ ${t1?hhmmss(t1):''} · ${s.closed?(s.market==='US'?'미장 마감 · 마지막 거래 분봉 · ':'휴장 · 마지막 거래일 분봉 · '):(s.stale_live?'시세 지연 · 마지막 틱 기준 · ':'')}오른쪽 끝 점이 ${s.last_tick_at?'마지막 틱':'마지막 조회값'}</div>
     <div class="levels">
       ${L.buy?`<span class="buy">${buyLabel} ${fmtNum(L.buy,s.market)}</span>`:''}
       ${L.sell?`<span class="sell">매도 ${fmtNum(L.sell,s.market)}</span>`:''}
