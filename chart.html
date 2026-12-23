@@ -62,7 +62,7 @@ canvas.day{margin-top:4px}
 .empty{background:#fff;border-radius:26px;padding:34px 24px;text-align:center;color:#4b5563;font-size:18px;line-height:1.7}
 </style></head><body><div class="wrap">
 <h1>실시간 단타 종목 그래프</h1>
-<div id="prog" style="height:5px;background:#e5e7eb;border-radius:99px;overflow:hidden;margin:0 2px 10px"><div id="progbar" style="height:100%;width:0;background:#e11d2e;transition:width .3s linear"></div></div><div id="fetchstat" style="text-align:center;color:#6b7280;font-size:13px;margin:-6px 0 10px">조회 중…</div><div class="sub">3종목 변동성 한눈에 · 2초 갱신 · 종목 누르면 상세 · V248</div>
+<div id="prog" style="height:5px;background:#e5e7eb;border-radius:99px;overflow:hidden;margin:0 2px 10px"><div id="progbar" style="height:100%;width:0;background:#e11d2e;transition:width .3s linear"></div></div><div id="fetchstat" style="text-align:center;color:#6b7280;font-size:13px;margin:-6px 0 10px">조회 중…</div><div class="sub">3종목 변동성 한눈에 · 2초 갱신 · 종목 누르면 상세 · V249</div>
 <div id="sample" class="sample" style="display:none">샘플 화면입니다 · 실제 시세가 아닙니다</div>
 <div class="tabs"><button id="tabKR" class="on">국장</button><button id="tabUS">미장</button></div>
 <div id="detail" class="card" style="display:none"></div><div id="cards"></div>
@@ -143,14 +143,20 @@ function appendLive(item){
   if(item.pts.length<2)item.pts=all.slice(-2);
   if(all.length>=2)item.day=all;
   else if(!item.day||item.day.length<2)item.day=dayArr.slice();
-  // 장중은 현재 기준, 휴장은 마지막 거래일 마지막 1분 구간만 사용한다.
-  const win=item.pts.filter(p=>{const age=anchor-new Date(p[0]).getTime();return age>=-60000&&age<=60000;});
-  if(win.length>=2){
+  // V249: 분봉 timestamp는 분 시작 시각이라 now 기준 60초 창에는
+  // 애프터처럼 체결이 드문 구간에서 점이 1개만 들어 빈칸 문구가 됐다.
+  // 마지막 체결점 기준 60초 창으로 계산하되, 마지막 체결이 3분 넘게
+  // 오래됐으면(휴장 제외) stale 값을 최근값처럼 보이지 않게 한다.
+  const winEnd=latestAll||anchor;
+  let win=all.filter(p=>{const age=winEnd-new Date(p[0]).getTime();return age>=0&&age<=60000;});
+  if(win.length<2&&all.length>=2&&winEnd-new Date(all[all.length-2][0]).getTime()<=180000)win=[all[all.length-2],all[all.length-1]];
+  if(win.length>=2&&(item.closed||(latestAll&&now-latestAll<=180000))){
     const vals=win.map(p=>p[1]);
     item.one_min_range_pct=Math.round((Math.max(...vals)/Math.min(...vals)-1)*10000)/100;
     item.one_min_change_pct=Math.round((vals[vals.length-1]/vals[0]-1)*10000)/100;
-    item.one_min_ready=true;
-  }else{item.one_min_range_pct=null;item.one_min_change_pct=null;item.one_min_ready=false;}
+    item.one_min_ready=true;item.one_min_label='';
+  }else{item.one_min_range_pct=null;item.one_min_change_pct=null;item.one_min_ready=false;
+    item.one_min_label=item.closed?'거래 없음':(latestAll?('체결 '+Math.max(1,Math.round((now-latestAll)/60000))+'분 전'):'체결 없음');}
   return item;
 }
 
@@ -414,7 +420,7 @@ function seedItems(){
       pts,day:pts.slice(),dayPct:q.get('pct')!=null?Number(q.get('pct')):null,
       dayHigh:vals.length?Math.max(...vals):null,dayLow:vals.length?Math.min(...vals):null,
       last_tick_at:pts.length?pts[pts.length-1][0]:null,fetched_at:new Date().toISOString(),
-      one_min_range_pct:null,one_min_change_pct:null,one_min_ready:false,
+      one_min_range_pct:null,one_min_change_pct:null,one_min_ready:false,one_min_label:'체결 없음',
       levels:{buy:num(q.get('buy')),sell:num(q.get('sell')),stop:num(q.get('stop')),buyLabel:''}};
   });
 }
@@ -453,7 +459,7 @@ async function loadInner(seq){
         }
         const cut=Date.now()-600000;
         while(arr.length&&new Date(arr[0][0]).getTime()<cut&&marketOpenUS())arr.shift();
-        const lastMin=arr.filter(x=>Date.now()-new Date(x[0]).getTime()<=60000).map(x=>x[1]);
+        const tEnd=tradedAt?new Date(tradedAt).getTime():Date.now();const lastMin=arr.filter(x=>{const age=tEnd-new Date(x[0]).getTime();return age>=0&&age<=60000;}).map(x=>x[1]);
         return{market:'US',name:(codes.length===1&&q.get('name'))||d.itemCode,code:d.itemCode,sector:q.get('sector')||'',
           price,pts:arr.slice(),day:dayArr.slice(),dayPct:d.fluctuationsRatio!=null?Number(d.fluctuationsRatio):(q.get('pct')!=null?Number(q.get('pct')):null),
           dayHigh:num(d.highPrice),dayLow:num(d.lowPrice),basis_label:d.sessionLabel||'',
@@ -482,7 +488,7 @@ async function loadInner(seq){
         }
         const cut=Date.now()-600000;
         while(arr.length&&new Date(arr[0][0]).getTime()<cut)arr.shift();
-        const lastMin=arr.filter(x=>Date.now()-new Date(x[0]).getTime()<=60000).map(x=>x[1]);
+        const tEnd=tradedAt?new Date(tradedAt).getTime():Date.now();const lastMin=arr.filter(x=>{const age=tEnd-new Date(x[0]).getTime();return age>=0&&age<=60000;}).map(x=>x[1]);
         return{market:'KR',name:(codes.length===1&&q.get('name'))||d.stockName||d.itemCode,code:d.itemCode,sector:q.get('sector')||'',
           price,pts:arr.slice(),day:dayArr.slice(),dayPct:Number(d.fluctuationsRatio),
           dayHigh:num(d.highPrice),dayLow:num(d.lowPrice),
@@ -623,8 +629,8 @@ function cardHTML(s,i,compact){
       </div>
     </div>
     <div class="boxes">
-      <div class="box"><div class="lb">${s.closed?'마지막 1분 변동폭':'최근 1분 변동폭'}</div><div class="vl">${s.one_min_ready===false?'수집 중':(s.one_min_range_pct==null?'수집 중':Number(s.one_min_range_pct).toFixed(2)+'%')}</div></div>
-      <div class="box"><div class="lb">1분 전 대비</div><div class="vl ${(s.one_min_change_pct??0)>=0?'up':'down'}">${s.one_min_ready===false?'수집 중':signPct(s.one_min_change_pct)}</div></div>
+      <div class="box"><div class="lb">${s.closed?'마지막 1분 변동폭':'최근 1분 변동폭'}</div><div class="vl">${s.one_min_ready===false?(s.one_min_label||'체결 없음'):(s.one_min_range_pct==null?(s.one_min_label||'체결 없음'):Number(s.one_min_range_pct).toFixed(2)+'%')}</div></div>
+      <div class="box"><div class="lb">1분 전 대비</div><div class="vl ${(s.one_min_change_pct??0)>=0?'up':'down'}">${s.one_min_ready===false?(s.one_min_label||'체결 없음'):signPct(s.one_min_change_pct)}</div></div>
       <div class="box"><div class="lb">${s.closed?(s.market==='US'?'마지막 체결':'마지막 거래일 틱'):(s.last_tick_at?'마지막 틱':'조회 시각')}</div><div class="vl">${(s.last_tick_at||s.fetched_at)?hhmmss(s.last_tick_at||s.fetched_at):'—'}</div></div>
     </div>
     ${(L.buy&&buyDist!=null)?(buyLabel==='눌림매수'
