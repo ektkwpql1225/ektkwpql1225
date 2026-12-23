@@ -62,7 +62,7 @@ canvas.day{margin-top:4px}
 .empty{background:#fff;border-radius:26px;padding:34px 24px;text-align:center;color:#4b5563;font-size:18px;line-height:1.7}
 </style></head><body><div class="wrap">
 <h1>실시간 단타 종목 그래프</h1>
-<div id="prog" style="height:5px;background:#e5e7eb;border-radius:99px;overflow:hidden;margin:0 2px 10px"><div id="progbar" style="height:100%;width:0;background:#e11d2e;transition:width .3s linear"></div></div><div id="fetchstat" style="text-align:center;color:#6b7280;font-size:13px;margin:-6px 0 10px">조회 중…</div><div class="sub">3종목 변동성 한눈에 · 2초 갱신 · 종목 누르면 상세 · V249</div>
+<div id="prog" style="height:5px;background:#e5e7eb;border-radius:99px;overflow:hidden;margin:0 2px 10px"><div id="progbar" style="height:100%;width:0;background:#e11d2e;transition:width .3s linear"></div></div><div id="fetchstat" style="text-align:center;color:#6b7280;font-size:13px;margin:-6px 0 10px">조회 중…</div><div class="sub">3종목 변동성 한눈에 · 2초 갱신 · 종목 누르면 상세 · V250</div>
 <div id="sample" class="sample" style="display:none">샘플 화면입니다 · 실제 시세가 아닙니다</div>
 <div class="tabs"><button id="tabKR" class="on">국장</button><button id="tabUS">미장</button></div>
 <div id="detail" class="card" style="display:none"></div><div id="cards"></div>
@@ -99,6 +99,7 @@ let selected=null;let selectedCode=null;let pinnedItem=null;let lastItems=[];
 let loadBusy=false,loadSeq=0; // V240: tick 겹침 방지
 function kstParts(d){const f=new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Seoul',weekday:'short',hour:'2-digit',minute:'2-digit',hour12:false});const o={};f.formatToParts(d||new Date()).forEach(x=>o[x.type]=x.value);return o;}
 function marketOpenKST(){const o=kstParts();if(o.weekday==='Sat'||o.weekday==='Sun')return false;const m=(Number(o.hour)%24)*60+Number(o.minute);return m>=540&&m<=930;}
+function sectorLabel(v){let t=String(v||'').trim();if(!t||/확인 불가/.test(t))return'';if(t.includes('거래량 1위'))return t.includes('KOSDAQ')?'코스닥':t.includes('KOSPI')?'코스피':'';const short={'반도체와반도체장비':'반도체','전자장비와기기':'전자장비','무역회사와판매업체':'무역·판매','건강관리장비와용품':'의료기기','생명과학도구및서비스':'바이오','화장품':'뷰티'};if(short[t])return short[t];if(t.length>9){for(const sep of['와','과','및','·']){const head=t.split(sep)[0].trim();if(head.length>=2&&head.length<=9)return head;}return t.slice(0,9);}return t;} // V250: 실제 업종만, 잘리지 않게 짧게
 function marketOpenUS(){const f=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',hour:'2-digit',minute:'2-digit',hour12:false});const o={};f.formatToParts(new Date()).forEach(x=>o[x.type]=x.value);if(o.weekday==='Sat'||o.weekday==='Sun')return false;const m=(Number(o.hour)%24)*60+Number(o.minute);return m>=240&&m<1200;} // V248: 프리·정규·애프터(04:00~20:00 ET) 모두 실시간 구간
 function marketOpenFor(mk){return mk==='US'?marketOpenUS():marketOpenKST();}
 function dayKeyFor(mk,t){return new Intl.DateTimeFormat('en-CA',{timeZone:mk==='US'?'America/New_York':'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(t));}
@@ -620,7 +621,7 @@ function cardHTML(s,i,compact){
     <div class="head">
       <div>
         <div class="name"><span class="dot" style="background:${color}"></span><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0">${s.name||s.code||'—'}</span></div>
-        <div class="code">${s.code||''}${s.sector&&!/확인 불가/.test(s.sector)?` · <span class="sector">${s.sector}</span>`:''}</div>
+        <div class="code">${s.code||''}${sectorLabel(s.sector)?` · <span class="sector">${sectorLabel(s.sector)}</span>`:''}</div>
         ${s.basis_label?`<div class="code">${s.basis_label}</div>`:''}
       </div>
       <div>
